@@ -99,7 +99,7 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _Absorption: 1.99
+    - _Absorption: 8
     - _AddPrecomputedVelocity: 0
     - _AlphaClip: 0
     - _AlphaToMask: 0
@@ -112,7 +112,7 @@ Material:
     - _Cutoff: 0.5
     - _DetailAlbedoMapScale: 1
     - _DetailNormalMapScale: 1
-    - _Dispersion: 0.15
+    - _Dispersion: 0.083
     - _DstBlend: 0
     - _DstBlendAlpha: 0
     - _EnvironmentLOD: 0.5
@@ -122,31 +122,31 @@ Material:
     - _GlossyReflections: 0
     - _IOR: 1.52
     - _Metallic: 0
-    - _NormalScale: 1
+    - _NormalScale: 1.43
     - _OcclusionStrength: 1
     - _Parallax: 0.005
     - _QueueOffset: 0
     - _ReceiveShadows: 1
-    - _ReflectionStrength: 1
+    - _ReflectionStrength: 0.21
     - _RefractionStrength: 1
-    - _SSSDistortion: 0.676
-    - _SSSPower: 13.7
-    - _SSSScale: 1.73
-    - _SSSStrength: 3.59
-    - _Smoothness: 0.53
+    - _SSSDistortion: 0.811
+    - _SSSPower: 11.4
+    - _SSSScale: 1.92
+    - _SSSStrength: 0.39
+    - _Smoothness: 0.822
     - _SmoothnessTextureChannel: 0
     - _SpecularHighlights: 1
-    - _SpecularStrength: 4
+    - _SpecularStrength: 0.43
     - _SrcBlend: 1
     - _SrcBlendAlpha: 1
     - _Surface: 0
-    - _Thickness: 0.126
+    - _Thickness: 0.2
     - _WorkflowMode: 1
     - _XRMotionVectorsPass: 1
     - _ZWrite: 1
     m_Colors:
-    - _AbsorptionColor: {r: 0.85, g: 0.95, b: 1, a: 1}
-    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
+    - _AbsorptionColor: {r: 0, g: 0, b: 0, a: 1}
+    - _BaseColor: {r: 0.8050314, g: 0.8050314, b: 0.8050314, a: 1}
     - _Color: {r: 1, g: 1, b: 1, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
     - _SSSColor: {r: 0.9, g: 1, b: 0.95, a: 1}

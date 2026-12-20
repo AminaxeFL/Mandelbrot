@@ -34,13 +34,7 @@ public class WeaponBob : MonoBehaviour
     public float bobRandom = 0.2f;
     public float smooth = 5f;
     public float motionFps = 12f;
-
-    public float recoilStiffness = 260f;
-    public float recoilDamping = 30f;
-    public float recoilRotStiffness = 300f;
-    public float recoilRotDamping = 34f;
-    public float recoilRecoveryDelay = 0.2f;
-    public float recoilRecoveryMultiplier = 2.4f;
+    public float recoilSpeed = 1.5f;
 
     public float jumpPosKick = -0.03f;
     public float jumpRotKick = -5.5f;
@@ -57,6 +51,9 @@ public class WeaponBob : MonoBehaviour
     public Vector3 pushRotOffset = new Vector3(-5.5f, 0f, 7.7f);
     public float pushSmooth = 10f;
     public BoxCollider weaponHitBox;
+    public bool isPushed;
+
+    static readonly float[] RecoilKeys = { 1f, 0.8f, 0.6f, 0.4f, 0.2f, 0f };
 
     Vector3 initialLocalPos;
     Quaternion rootOffset;
@@ -69,14 +66,15 @@ public class WeaponBob : MonoBehaviour
     Vector3 swayRot;
     Vector3 inertiaPos;
     Vector3 inertiaRot;
+    Vector3 recoilPeakPos;
+    Vector3 recoilPeakRot;
     Vector3 recoilPos;
-    Vector3 recoilVel;
     Vector3 recoilRot;
-    Vector3 recoilRotVel;
+    int recoilKey;
+    float recoilTimer;
     Vector3 posPhase;
     Vector3 rotPhase;
     float noiseTime;
-    float recoilTimer = 1f;
     Vector3 jumpPos;
     Vector3 jumpPosVel;
     Vector3 jumpRot;
@@ -91,7 +89,6 @@ public class WeaponBob : MonoBehaviour
     Vector3 pushRot;
     Vector3 pushRotVel;
     readonly Collider[] pushOverlaps = new Collider[32];
-    public bool isPushed;
     float motionTimer;
     Vector3 displayOffsetPos;
     Quaternion displayOffsetRot;
@@ -108,19 +105,52 @@ public class WeaponBob : MonoBehaviour
 
     public void AddRecoil(Vector3 pos, Vector3 rot)
     {
-        recoilPos += pos * 0.35f;
-        recoilRot += new Vector3(Mathf.Abs(rot.x) * 0.12f, rot.y * 0.35f, rot.z * 0.35f);
-        recoilVel += pos * 18f;
-        recoilRotVel += new Vector3(-Mathf.Abs(rot.x) * 22f, rot.y * 18f, rot.z * 18f);
+        recoilPeakPos = pos;
+        recoilPeakRot = new Vector3(rot.x * 0.12f, rot.y * 0.35f, rot.z * 0.35f);
+        recoilKey = 0;
+        recoilPos = recoilPeakPos;
+        recoilRot = recoilPeakRot;
         recoilTimer = 0f;
+        motionTimer = 1f / Mathf.Max(motionFps, 1f);
     }
 
     void Update()
     {
         float dt = Mathf.Min(Time.deltaTime, 0.05f);
-        float moveAmount = movement.moveAmount;
-        float speed = Mathf.Lerp(0.6f, 1.8f, moveAmount);
         float lerp = 1f - Mathf.Exp(-smooth * dt);
+        float mouseX = Input.GetAxis("Mouse X");
+        float mouseY = Input.GetAxis("Mouse Y");
+
+        UpdateBob(dt, lerp);
+        UpdateFollow(dt, lerp, mouseX, mouseY);
+        UpdateJump(dt);
+        UpdateAir(mouseX, mouseY);
+        UpdateRecoil(dt);
+        UpdatePush();
+
+        Vector3 viewPos = bobPos + swayPos + inertiaPos + recoilPos + jumpPos + airPos;
+        Vector3 viewRot = bobRot + arcRot + swayRot + inertiaRot + recoilRot + jumpRot + airRot;
+        Vector3 desiredOffsetPos = viewPos + pushPos;
+        Quaternion desiredOffsetRot = Quaternion.Euler(viewRot + pushRot);
+
+        float step = 1f / Mathf.Max(motionFps, 1f);
+        motionTimer += dt;
+        if (!hasDisplay || motionTimer >= step)
+        {
+            motionTimer = 0f;
+            displayOffsetPos = desiredOffsetPos;
+            displayOffsetRot = desiredOffsetRot;
+            hasDisplay = true;
+        }
+
+        transform.localPosition = initialLocalPos + displayOffsetPos;
+        transform.rotation = rootRot * weaponOffset * displayOffsetRot;
+    }
+
+    void UpdateBob(float dt, float lerp)
+    {
+        float moveAmount = movement.moveAmount;
+        float speed = Mathf.Lerp(0.6f, 1.8f, moveAmount) * movement.speedScale;
         bobGroundFactor = Mathf.Lerp(bobGroundFactor, movement.isGrounded ? 1f : 0f, lerp);
         float walk = moveAmount * moveAmount * bobGroundFactor;
 
@@ -139,7 +169,7 @@ public class WeaponBob : MonoBehaviour
         Vector3 targetBobPos = Vector3.zero;
         targetBobPos.x = (Mathf.Sin(posPhase.x) * bobPosX + n1 * bobPosX * bobRandom) * walk;
         targetBobPos.y = (Mathf.Abs(Mathf.Cos(posPhase.y * 2f)) * bobPosY + n2 * bobPosY * bobRandom * 0.5f) * walk;
-        targetBobPos.z = (Mathf.Sin(posPhase.z * 2f) * bobPosZ) * walk;
+        targetBobPos.z = Mathf.Sin(posPhase.z * 2f) * bobPosZ * walk;
 
         float arcBob = Mathf.Sin(Mathf.Repeat(rotPhase.x / (Mathf.PI * 2f), 1f) * Mathf.PI);
 
@@ -148,6 +178,12 @@ public class WeaponBob : MonoBehaviour
         targetBobRot.y = (Mathf.Cos(rotPhase.y) * bobRotYaw * 0.35f + n3 * bobRotYaw * bobRandom) * walk;
         targetBobRot.z = (Mathf.Sin(rotPhase.z) * bobRotRoll * 0.35f - arcBob * bobRotRoll * 0.5f + n1 * bobRotRoll * bobRandom) * walk;
 
+        bobPos = Vector3.Lerp(bobPos, targetBobPos, lerp);
+        bobRot = Vector3.Lerp(bobRot, targetBobRot, lerp);
+    }
+
+    void UpdateFollow(float dt, float lerp, float mouseX, float mouseY)
+    {
         Quaternion targetRootRot = camera.rotation * rootOffset;
         Quaternion cameraDelta = targetRootRot * Quaternion.Inverse(rootRot);
         Vector3 cameraDeltaEuler = NormalizeAngles(cameraDelta.eulerAngles);
@@ -168,19 +204,18 @@ public class WeaponBob : MonoBehaviour
         Vector3 targetInertiaRot = new Vector3(localAccel.z, -localAccel.x, localAccel.y) * inertiaStrength * 0.35f;
         targetInertiaRot -= localCameraDelta * cameraInertia;
 
-        float mouseX = Input.GetAxis("Mouse X");
-        float mouseY = Input.GetAxis("Mouse Y");
         Vector3 targetSwayPos = new Vector3(-mouseX, -mouseY, 0f) * swayStrength;
         Vector3 targetSwayRot = new Vector3(-mouseY, mouseX, -mouseX) * swayStrength * 1.5f;
 
-        bobPos = Vector3.Lerp(bobPos, targetBobPos, lerp);
-        bobRot = Vector3.Lerp(bobRot, targetBobRot, lerp);
         arcRot = Vector3.Lerp(arcRot, targetArcRot, lerp);
         swayPos = Vector3.Lerp(swayPos, targetSwayPos, lerp);
         swayRot = Vector3.Lerp(swayRot, targetSwayRot, lerp);
         inertiaPos = Vector3.Lerp(inertiaPos, targetInertiaPos, lerp);
         inertiaRot = Vector3.Lerp(inertiaRot, targetInertiaRot, lerp);
+    }
 
+    void UpdateJump(float dt)
+    {
         if (movement.jumpedThisFrame)
         {
             jumpPosVel += new Vector3(0f, jumpPosKick * 24f, jumpPosKick * 9f);
@@ -194,36 +229,44 @@ public class WeaponBob : MonoBehaviour
             jumpRotVel += new Vector3(landRotKick * 18f * landT, 0f, 0f);
         }
 
-        Vector3 jumpPosAcc = -jumpPos * jumpSpringStiffness - jumpPosVel * jumpSpringDamping;
-        jumpPosVel += jumpPosAcc * dt;
+        jumpPosVel += (-jumpPos * jumpSpringStiffness - jumpPosVel * jumpSpringDamping) * dt;
         jumpPos += jumpPosVel * dt;
-
-        Vector3 jumpRotAcc = -jumpRot * jumpSpringStiffness - jumpRotVel * jumpSpringDamping;
-        jumpRotVel += jumpRotAcc * dt;
+        jumpRotVel += (-jumpRot * jumpSpringStiffness - jumpRotVel * jumpSpringDamping) * dt;
         jumpRot += jumpRotVel * dt;
+    }
 
+    void UpdateAir(float mouseX, float mouseY)
+    {
         Vector3 localVel = playerBody.InverseTransformDirection(movement.horizontalVelocity);
         float airborne = movement.isGrounded ? 0f : 1f;
         float vertical = movement.verticalVelocity * airborne;
-        Vector3 targetAirPos = (new Vector3(-localVel.x * airPosAmount * 0.015f, Mathf.Clamp(-vertical, -8f, 8f) * airPosAmount * 0.04f, -Mathf.Clamp(vertical, -10f, 10f) * airPosAmount * 0.02f) + new Vector3(-mouseX, -mouseY, 0f) * airSwayStrength) * airborne;
+
+        Vector3 targetAirPos = new Vector3(
+            -localVel.x * airPosAmount * 0.015f + -mouseX * airSwayStrength,
+            Mathf.Clamp(-vertical, -8f, 8f) * airPosAmount * 0.04f + -mouseY * airSwayStrength,
+            -Mathf.Clamp(vertical, -10f, 10f) * airPosAmount * 0.02f) * airborne;
         Vector3 targetAirRot = new Vector3(Mathf.Clamp(-vertical * 0.12f, -airRotAmount, airRotAmount), 0f, Mathf.Clamp(-localVel.x * 0.08f, -airRotAmount, airRotAmount)) * airborne;
-        airPos = Vector3.SmoothDamp(airPos, targetAirPos, ref airPosVel, 1f / Mathf.Max(airSmooth, 0.01f));
-        airRot = Vector3.SmoothDamp(airRot, targetAirRot, ref airRotVel, 1f / Mathf.Max(airSmooth, 0.01f));
 
+        float smoothTime = 1f / Mathf.Max(airSmooth, 0.01f);
+        airPos = Vector3.SmoothDamp(airPos, targetAirPos, ref airPosVel, smoothTime);
+        airRot = Vector3.SmoothDamp(airRot, targetAirRot, ref airRotVel, smoothTime);
+    }
+
+    void UpdateRecoil(float dt)
+    {
         recoilTimer += dt;
-        float recoveryMult = recoilTimer >= recoilRecoveryDelay ? recoilRecoveryMultiplier : 1f;
+        float recoilStep = 1f / Mathf.Max(motionFps * recoilSpeed, 1f);
+        if (recoilTimer < recoilStep || recoilKey >= RecoilKeys.Length - 1) return;
 
-        recoilVel += (-recoilPos * (recoilStiffness * recoveryMult) - recoilVel * recoilDamping) * dt;
-        recoilPos += recoilVel * dt;
+        recoilTimer = 0f;
+        recoilKey++;
+        float k = RecoilKeys[recoilKey];
+        recoilPos = recoilPeakPos * k;
+        recoilRot = recoilPeakRot * k;
+    }
 
-        recoilRotVel += (-recoilRot * (recoilRotStiffness * recoveryMult) - recoilRotVel * recoilRotDamping) * dt;
-        recoilRot += recoilRotVel * dt;
-
-        Vector3 viewPos = bobPos + swayPos + inertiaPos + recoilPos + jumpPos + airPos;
-        Vector3 viewRot = bobRot + arcRot + swayRot + inertiaRot + recoilRot + jumpRot + airRot;
-
-        Vector3 targetPushPos = Vector3.zero;
-        Vector3 targetPushRot = Vector3.zero;
+    void UpdatePush()
+    {
         Physics.SyncTransforms();
 
         Vector3 center = weaponHitBox.transform.TransformPoint(weaponHitBox.center);
@@ -231,8 +274,8 @@ public class WeaponBob : MonoBehaviour
         Vector3 worldSize = Vector3.Scale(weaponHitBox.size, weaponHitBox.transform.lossyScale);
         Vector3 halfExtents = new Vector3(Mathf.Abs(worldSize.x), Mathf.Abs(worldSize.y), Mathf.Abs(worldSize.z)) * 0.5f;
         int count = Physics.OverlapBoxNonAlloc(center, halfExtents, pushOverlaps, boxRotation, ~0, QueryTriggerInteraction.Ignore);
-        isPushed = false;
 
+        isPushed = false;
         for (int i = 0; i < count; i++)
         {
             Collider hit = pushOverlaps[i];
@@ -241,30 +284,11 @@ public class WeaponBob : MonoBehaviour
             break;
         }
 
-        if (isPushed)
-        {
-            targetPushPos = pushPosOffset;
-            targetPushRot = pushRotOffset;
-        }
-
+        Vector3 targetPushPos = isPushed ? pushPosOffset : Vector3.zero;
+        Vector3 targetPushRot = isPushed ? pushRotOffset : Vector3.zero;
         float pushTime = 1f / Mathf.Max(pushSmooth, 0.01f);
         pushPos = Vector3.SmoothDamp(pushPos, targetPushPos, ref pushPosVel, pushTime);
         pushRot = Vector3.SmoothDamp(pushRot, targetPushRot, ref pushRotVel, pushTime);
-
-        Vector3 desiredOffsetPos = viewPos + pushPos;
-        Quaternion desiredOffsetRot = Quaternion.Euler(viewRot + pushRot);
-        float step = 1f / Mathf.Max(motionFps, 1f);
-        motionTimer += dt;
-        if (!hasDisplay || motionTimer >= step)
-        {
-            motionTimer = 0f;
-            displayOffsetPos = desiredOffsetPos;
-            displayOffsetRot = desiredOffsetRot;
-            hasDisplay = true;
-        }
-
-        transform.localPosition = initialLocalPos + displayOffsetPos;
-        transform.rotation = rootRot * weaponOffset * displayOffsetRot;
     }
 
     static Vector3 NormalizeAngles(Vector3 euler)

@@ -45,6 +45,8 @@ Shader "Custom/CrystalDispersion"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
 
@@ -190,7 +192,7 @@ Shader "Custom/CrystalDispersion"
 
                 float roughness = saturate(1.0 - _Smoothness);
                 float3 R = reflect(viewDirWS, N);
-                float3 reflected = GlossyEnvironmentReflection(R, i.positionWS, roughness, 1.0) * _ReflectionStrength;
+                float3 reflected = GlossyEnvironmentReflection(R, i.positionWS, roughness, 1.0, screenUV) * _ReflectionStrength;
 
                 float3 body = lerp(transmitted, reflected, fresnel);
 
@@ -226,11 +228,11 @@ Shader "Custom/CrystalDispersion"
                 float sssThickness = exp(-pathLength * _SSSScale);
                 sssColor += _SSSColor.rgb * sssDot * sssThickness * mainLight.color * mainLight.shadowAttenuation * _SSSStrength;
 
-                #ifdef _ADDITIONAL_LIGHTS
+                #if defined(_ADDITIONAL_LIGHTS)
                 uint lightCount = GetAdditionalLightsCount();
-                for (uint li = 0; li < lightCount; li++)
-                {
-                    Light light = GetAdditionalLight(li, i.positionWS);
+                half4 lightShadowMask = half4(1, 1, 1, 1);
+                LIGHT_LOOP_BEGIN(lightCount)
+                    Light light = GetAdditionalLight(lightIndex, i.positionWS, lightShadowMask);
                     float3 L2 = normalize(light.direction);
                     float3 H2 = normalize(V + L2);
                     float NdotL2 = saturate(dot(N, L2));
@@ -247,10 +249,10 @@ Shader "Custom/CrystalDispersion"
                     float3 sssL2 = normalize(L2 + N * _SSSDistortion);
                     float sssDot2 = pow(saturate(dot(V, -sssL2)), _SSSPower);
                     sssColor += _SSSColor.rgb * sssDot2 * sssThickness * light.color * atten * _SSSStrength;
-                }
+                LIGHT_LOOP_END
                 #endif
 
-                float3 ambientSpec = GlossyEnvironmentReflection(R, i.positionWS, roughness, 1.0) * fresnel;
+                float3 ambientSpec = GlossyEnvironmentReflection(R, i.positionWS, roughness, 1.0, screenUV) * fresnel;
                 float3 finalColor = body + specColor + ambientSpec * _ReflectionStrength + sssColor;
 
                 return half4(finalColor, 1.0);

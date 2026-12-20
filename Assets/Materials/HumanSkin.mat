@@ -115,7 +115,7 @@ Material:
     - _ClearCoatSmoothness: 0
     - _Cull: 2
     - _Cutoff: 0.5
-    - _DeepSSSStrength: 0.33
+    - _DeepSSSStrength: 0.22
     - _DetailAlbedoMapScale: 1
     - _DetailNormalMapScale: 1
     - _DetailScale: 535.5
@@ -132,14 +132,14 @@ Material:
     - _GlossMapScale: 0
     - _Glossiness: 0
     - _GlossyReflections: 0
-    - _IOR: 2.49
+    - _IOR: 0.7
     - _Metallic: 0
-    - _NormalScale: 1
+    - _NormalScale: 3
     - _OcclusionStrength: 1
     - _Oiliness: 0.6
     - _Parallax: 0.005
-    - _PoreScale: 350.4
-    - _PoreStrength: 0.96
+    - _PoreScale: 108.2
+    - _PoreStrength: 2.72
     - _PulseSpeed: 1.2
     - _PulseStrength: 0.65
     - _QueueOffset: 0
@@ -149,12 +149,12 @@ Material:
     - _SSSDistortion: 0.676
     - _SSSPower: 3.82
     - _SSSScale: 1.01
-    - _SSSStrength: -0.1
+    - _SSSStrength: -0.33
     - _ScatterTint: 0.35
     - _Smoothness: 0.5
     - _SmoothnessTextureChannel: 0
     - _SpecularHighlights: 1
-    - _SpecularStrength: 0.76
+    - _SpecularStrength: 0.07
     - _SrcBlend: 1
     - _SrcBlendAlpha: 1
     - _Surface: 0

@@ -27,12 +27,15 @@ public class Shoot : MonoBehaviour
     public RectTransform crosshair;
     public float crosshairImpactScale = 1.35f;
     public float crosshairReturnSpeed = 12f;
+    public float shotVolume = 0.8f;
 
     float nextFire;
     float muzzleHideAt;
     float crosshairImpact;
     Vector3 crosshairBaseScale;
     MaterialPropertyBlock muzzleBlock;
+    AudioSource audioSource;
+    AudioClip shotClip;
     static readonly int SeedId = Shader.PropertyToID("_Seed");
 
     void Awake()
@@ -41,6 +44,11 @@ public class Shoot : MonoBehaviour
         muzzleQuad.enabled = false;
         muzzleLight.enabled = false;
         crosshairBaseScale = crosshair.localScale;
+
+        audioSource = gameObject.AddComponent<AudioSource>();
+        audioSource.playOnAwake = false;
+        audioSource.spatialBlend = 0f;
+        shotClip = SoundClips.GetShot();
     }
 
     void Update()
@@ -52,7 +60,8 @@ public class Shoot : MonoBehaviour
             muzzleLight.enabled = false;
         }
 
-        crosshairImpact = Mathf.MoveTowards(crosshairImpact, 0f, Time.deltaTime * Mathf.Max(crosshairReturnSpeed, 0.01f));
+        float returnStep = Time.deltaTime * crosshairReturnSpeed;
+        crosshairImpact = Mathf.MoveTowards(crosshairImpact, 0f, returnStep);
         crosshair.localScale = crosshairBaseScale * (1f + (crosshairImpactScale - 1f) * crosshairImpact);
 
         if (weaponImpact.isPushed) return;
@@ -73,6 +82,9 @@ public class Shoot : MonoBehaviour
         muzzleLight.enabled = true;
         muzzleHideAt = Time.time + muzzleTime;
 
+        audioSource.pitch = Random.Range(0.94f, 1.06f);
+        audioSource.PlayOneShot(shotClip, shotVolume);
+
         float side = Random.Range(-1f, 1f);
         Vector3 posNoise = new Vector3(side * 0.004f, Random.Range(-0.2f, 0.2f) * weaponKickPos.y, Random.Range(-0.15f, 0.15f) * weaponKickPos.z);
         Vector3 rotNoise = new Vector3(Random.Range(-0.15f, 0.15f) * weaponKickRot.x, side * weaponKickRot.y, side * weaponKickRot.z);
@@ -92,13 +104,11 @@ public class Shoot : MonoBehaviour
             Vector2 offset = Random.insideUnitCircle * spread;
             Vector3 direction = (view.forward + view.right * offset.x + view.up * offset.y).normalized;
 
-            if (Physics.Raycast(view.position, direction, out RaycastHit hit, range))
-            {
-                if (hit.rigidbody != null)
-                {
-                    hit.rigidbody.AddForceAtPosition(direction * impactForce, hit.point, ForceMode.Impulse);
-                }
-            }
+            if (!Physics.Raycast(view.position, direction, out RaycastHit hit, range)) continue;
+
+            Enemy enemy = hit.collider.GetComponentInParent<Enemy>();
+            if (enemy) enemy.Hit(direction);
+            else if (hit.rigidbody) hit.rigidbody.AddForceAtPosition(direction * impactForce, hit.point, ForceMode.Impulse);
         }
     }
 }

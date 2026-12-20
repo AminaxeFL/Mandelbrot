@@ -54,6 +54,8 @@ Shader "Custom/HumanSkin"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
 
@@ -316,11 +318,11 @@ Shader "Custom/HumanSkin"
                 color += SkinSpecular(N, V, mainLight, roughness, F0);
                 color += SkinSubsurface(N, V, mainLight, mainAtten, thickness);
 
-                #ifdef _ADDITIONAL_LIGHTS
+                #if defined(_ADDITIONAL_LIGHTS)
                 uint lightCount = GetAdditionalLightsCount();
-                for (uint li = 0; li < lightCount; li++)
-                {
-                    Light light = GetAdditionalLight(li, i.positionWS);
+                half4 lightShadowMask = half4(1, 1, 1, 1);
+                LIGHT_LOOP_BEGIN(lightCount)
+                    Light light = GetAdditionalLight(lightIndex, i.positionWS, lightShadowMask);
                     float atten = light.distanceAttenuation * light.shadowAttenuation;
                     float3 L2 = normalize(light.direction);
                     float ndl2 = saturate(dot(N, L2));
@@ -328,11 +330,11 @@ Shader "Custom/HumanSkin"
                     color += albedo * light.color * atten * (ndl2 * 0.85 + wrap2 * 0.15);
                     color += SkinSpecular(N, V, light, roughness, F0);
                     color += SkinSubsurface(N, V, light, atten, thickness);
-                }
+                LIGHT_LOOP_END
                 #endif
 
                 float3 ambientSSS = SampleSH(-N) * _SSSColor.rgb * _SSSStrength * 0.3;
-                float3 env = GlossyEnvironmentReflection(R, i.positionWS, roughness, 1.0);
+                float3 env = GlossyEnvironmentReflection(R, i.positionWS, roughness, 1.0, inputData.normalizedScreenSpaceUV);
                 color += ambientSSS;
                 color += env * F0 * _SpecularStrength * (0.5 + 0.5 * saturate(_Oiliness));
 

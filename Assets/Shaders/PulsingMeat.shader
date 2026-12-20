@@ -24,6 +24,9 @@ Shader "Custom/PulsingMeat"
 
         _PulseSpeed("Pulse Speed", Float) = 1.2
         _PulseStrength("Pulse Strength", Float) = 0.65
+        _VertexPulseAmount("Vertex Pulse Amount", Float) = 0.05
+        _VertexPulseSpeed("Vertex Pulse Speed", Float) = 1.8
+        _VertexWaveScale("Vertex Wave Scale", Float) = 2.0
         _VeinScale("Vein Scale", Float) = 18.0
         _VeinWidth("Vein Width", Float) = 0.2
         _VeinStrength("Vein Strength", Float) = 0.7
@@ -58,6 +61,8 @@ Shader "Custom/PulsingMeat"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
 
@@ -78,6 +83,7 @@ Shader "Custom/PulsingMeat"
                 float3 positionOS : TEXCOORD2;
                 float3 normalOS : TEXCOORD3;
                 float4 screenPos : TEXCOORD4;
+                float waveTravel : TEXCOORD5;
             };
 
             TEXTURE2D(_AlbedoMap);
@@ -104,6 +110,9 @@ Shader "Custom/PulsingMeat"
                 float _ScatterTint;
                 float _PulseSpeed;
                 float _PulseStrength;
+                float _VertexPulseAmount;
+                float _VertexPulseSpeed;
+                float _VertexWaveScale;
                 float _VeinScale;
                 float _VeinWidth;
                 float _VeinStrength;
@@ -266,13 +275,28 @@ Shader "Custom/PulsingMeat"
             Varyings vert(Attributes v)
             {
                 Varyings o;
-                VertexPositionInputs pos = GetVertexPositionInputs(v.positionOS.xyz);
+
+                float3 posOS = v.positionOS.xyz;
+                float3 worldPos = TransformObjectToWorld(posOS);
+                float3 waveDir = normalize(float3(0.3, 1.0, 0.2));
+
+                float phase = dot(worldPos, waveDir) * _VertexWaveScale;
+                float travel = phase - _Time.y * _VertexPulseSpeed;
+                float ripple = sin(travel) + sin(travel * 2.3 + 1.7) * 0.4;
+                float beat = MeatHeartbeat(_Time.y * _PulseSpeed - phase * 0.05);
+                float disp = ripple * 0.5 * _VertexPulseAmount + beat * _VertexPulseAmount * 0.6;
+
+                worldPos += waveDir * disp;
+                posOS = TransformWorldToObject(worldPos);
+
+                VertexPositionInputs pos = GetVertexPositionInputs(posOS);
                 o.positionHCS = pos.positionCS;
                 o.positionWS = pos.positionWS;
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
-                o.positionOS = v.positionOS.xyz;
+                o.positionOS = posOS;
                 o.normalOS = normalize(v.normalOS);
                 o.screenPos = ComputeScreenPos(o.positionHCS);
+                o.waveTravel = travel;
                 return o;
             }
 
@@ -285,6 +309,13 @@ Shader "Custom/PulsingMeat"
                 float3 triNormalOS = MeatTriNormalOS(i.positionOS, nOS, weights, _TriplanarScale);
                 float3 objectNormal = MeatMicroNormalOS(i.positionOS, triNormalOS, weights, _DetailScale, _PoreStrength, detail);
                 float3 N = normalize(TransformObjectToWorldNormal(objectNormal));
+
+                float3 waveDir = normalize(float3(0.3, 1.0, 0.2));
+                float waveDeriv = 0.5 * _VertexPulseAmount * (cos(i.waveTravel) + 0.92 * cos(i.waveTravel * 2.3 + 1.7));
+                float waveSlope = waveDeriv * _VertexWaveScale;
+                waveSlope = waveSlope / max(1.0 + waveSlope, 0.001);
+                N = normalize(N - waveDir * waveSlope * dot(waveDir, N));
+
                 float3 V = normalize(GetCameraPositionWS() - i.positionWS);
                 float NdotV = saturate(dot(N, V));
 
@@ -310,7 +341,9 @@ Shader "Custom/PulsingMeat"
                 float roughness = saturate(1.0 - _Smoothness);
                 roughness = lerp(roughness, roughness * 1.15, veinMask);
                 roughness = lerp(roughness, roughness * 0.75, fatMask * saturate(_Wetness));
-                roughness = clamp(roughness, 0.08, 1.0);
+                roughness = saturate(roughness + (detail - 0.5) * 0.3);
+                roughness = lerp(roughness, roughness * (0.72 + pulse * 0.28), veinMask);
+                roughness = clamp(roughness, 0.06, 1.0);
 
                 float ior = max(_IOR, 1.01);
                 float f0 = (ior - 1.0) / (ior + 1.0);
@@ -336,31 +369,42 @@ Shader "Custom/PulsingMeat"
                 float3 L = normalize(mainLight.direction);
                 float NdotL = saturate(dot(N, L));
                 float wrapped = saturate((dot(N, L) + 0.3) / 1.3);
+                float3 mainDiffuse = mainLight.color * mainAtten * (NdotL * 0.8 + wrapped * 0.2);
 
-                float3 color = albedo * (inputData.bakedGI + mainLight.color * mainAtten * (NdotL * 0.8 + wrapped * 0.2));
+                float3 color = albedo * (inputData.bakedGI + mainDiffuse);
                 color += MeatSpecular(N, V, mainLight, roughness, F0);
                 color += MeatSubsurface(N, V, mainLight, mainAtten, thickness, fatMask, veinMask, pulse);
 
-                #ifdef _ADDITIONAL_LIGHTS
+                float3 incidentLight = mainDiffuse;
+
+                #if defined(_ADDITIONAL_LIGHTS)
                 uint lightCount = GetAdditionalLightsCount();
-                for (uint li = 0; li < lightCount; li++)
-                {
-                    Light light = GetAdditionalLight(li, i.positionWS);
+                half4 lightShadowMask = half4(1, 1, 1, 1);
+                LIGHT_LOOP_BEGIN(lightCount)
+                    Light light = GetAdditionalLight(lightIndex, i.positionWS, lightShadowMask);
                     float atten = light.distanceAttenuation * light.shadowAttenuation;
                     float3 L2 = normalize(light.direction);
                     float ndl2 = saturate(dot(N, L2));
                     float wrap2 = saturate((dot(N, L2) + 0.3) / 1.3);
-                    color += albedo * light.color * atten * (ndl2 * 0.8 + wrap2 * 0.2);
+                    float3 diffuse2 = light.color * atten * (ndl2 * 0.8 + wrap2 * 0.2);
+                    incidentLight += diffuse2;
+                    color += albedo * diffuse2;
                     color += MeatSpecular(N, V, light, roughness, F0);
                     color += MeatSubsurface(N, V, light, atten, thickness, fatMask, veinMask, pulse);
-                }
+                LIGHT_LOOP_END
                 #endif
 
                 float3 ambientSSS = SampleSH(-N) * _SSSColor.rgb * _SSSStrength * 0.25;
-                float3 env = GlossyEnvironmentReflection(R, i.positionWS, roughness, 1.0);
+                float3 env = GlossyEnvironmentReflection(R, i.positionWS, roughness, 1.0, inputData.normalizedScreenSpaceUV);
                 color += ambientSSS;
                 color += env * F0 * _SpecularStrength * (0.5 + 0.5 * saturate(_Wetness));
-                color += _BloodColor.rgb * veinMask * pulse * _PulseStrength * 0.06;
+
+                float heartbeat = veinMask * pulse * _PulseStrength;
+                color += _BloodColor.rgb * heartbeat * 0.06 * incidentLight;
+
+                float rim = pow(1.0 - NdotV, 3.5);
+                float3 rimGlow = _SSSColor.rgb * rim * _SSSStrength * 0.45 * (0.5 + 0.5 * pulse);
+                color += rimGlow * incidentLight;
 
                 return half4(color, 1.0);
             }

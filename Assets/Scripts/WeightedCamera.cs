@@ -12,12 +12,9 @@ public class WeightedCamera : MonoBehaviour
     public float springStiffness = 120f;
     public float springDamping = 12f;
 
-    public float recoilStiffness = 240f;
-    public float recoilDamping = 30f;
-    public float recoilRotStiffness = 280f;
-    public float recoilRotDamping = 33f;
-    public float recoilRecoveryDelay = 0.2f;
-    public float recoilRecoveryMultiplier = 2.4f;
+    public float recoilFps = 12f;
+    public float recoilStrength = 1f;
+    public float recoilSpeed = 1.5f;
 
     public float bobPosFrequency = 1.8f;
     public float bobRotFrequency = 0.9f;
@@ -44,6 +41,9 @@ public class WeightedCamera : MonoBehaviour
     public float jumpSpringStiffness = 70f;
     public float jumpSpringDamping = 16f;
 
+    static readonly float[] RecoilPosKeys = { 0f, 0.35f, 1f, 0.55f, 0.2f, 0f };
+    static readonly float[] RecoilRotKeys = { 0f, 0.35f, 1f, 0.5f, 0.15f, 0f };
+
     float maxOffset = 0.15f;
     float pitchTilt = 25f;
     float rollTilt = 20f;
@@ -54,22 +54,25 @@ public class WeightedCamera : MonoBehaviour
     Vector3 initialLocalPos;
     Vector3 springPos;
     Vector3 springVel;
+    Vector3 recoilPeakPos;
+    Vector3 recoilPeakRot;
     Vector3 recoilPos;
-    Vector3 recoilVel;
     Vector3 recoilRot;
-    Vector3 recoilRotVel;
+    int recoilKey;
+    float recoilTimer;
     Vector3 bobPos;
     Vector3 bobRot;
     float bobPosPhase;
     float bobRotPhase;
     float bobNoiseTime;
-    float recoilTimer = 1f;
     float jumpPos;
     float jumpPosVel;
     float jumpRot;
     float jumpRotVel;
     Vector3 airOffset;
     Vector3 airOffsetVel;
+    float airPitchOffset;
+    float airRollOffset;
 
     void Start()
     {
@@ -80,10 +83,11 @@ public class WeightedCamera : MonoBehaviour
 
     public void AddRecoil(Vector3 pos, Vector3 rot)
     {
-        recoilPos += pos * 0.35f;
-        recoilRot += rot * 0.35f;
-        recoilVel += pos * 18f;
-        recoilRotVel += rot * 18f;
+        recoilPeakPos = pos * recoilStrength;
+        recoilPeakRot = rot * recoilStrength * 0.35f;
+        recoilKey = 0;
+        recoilPos = Vector3.zero;
+        recoilRot = Vector3.zero;
         recoilTimer = 0f;
     }
 
@@ -91,29 +95,48 @@ public class WeightedCamera : MonoBehaviour
     {
         float dt = Mathf.Min(Time.deltaTime, 0.05f);
 
+        UpdateLook();
+        UpdateInertia(dt);
+        UpdateRecoil(dt);
+        UpdateBob(dt);
+        UpdateJump(dt);
+        UpdateAir();
+        ApplyTransform();
+    }
+
+    void UpdateLook()
+    {
         targetLook.x += Input.GetAxis("Mouse X") * sensitivity;
         targetLook.y = Mathf.Clamp(targetLook.y - Input.GetAxis("Mouse Y") * sensitivity, -85f, 85f);
         currentLook.x = Mathf.SmoothDamp(currentLook.x, targetLook.x, ref lookVel.x, lookSmoothTime);
         currentLook.y = Mathf.SmoothDamp(currentLook.y, targetLook.y, ref lookVel.y, lookSmoothTime);
+    }
 
+    void UpdateInertia(float dt)
+    {
         Vector3 localAccel = playerBody.InverseTransformDirection(movement.acceleration);
         Vector3 inertiaForce = -localAccel * inertiaStrength;
-
         Vector3 springForce = -springPos * springStiffness - springVel * springDamping;
         springVel += (springForce + inertiaForce * springStiffness) * dt;
         springPos += springVel * dt;
+    }
 
+    void UpdateRecoil(float dt)
+    {
         recoilTimer += dt;
-        float recoveryMult = recoilTimer >= recoilRecoveryDelay ? recoilRecoveryMultiplier : 1f;
+        float recoilStep = 1f / Mathf.Max(recoilFps * recoilSpeed, 1f);
+        if (recoilTimer < recoilStep || recoilKey >= RecoilPosKeys.Length - 1) return;
 
-        recoilVel += (-recoilPos * (recoilStiffness * recoveryMult) - recoilVel * recoilDamping) * dt;
-        recoilPos += recoilVel * dt;
+        recoilTimer = 0f;
+        recoilKey++;
+        recoilPos = recoilPeakPos * RecoilPosKeys[recoilKey];
+        recoilRot = recoilPeakRot * RecoilRotKeys[recoilKey];
+    }
 
-        recoilRotVel += (-recoilRot * (recoilRotStiffness * recoveryMult) - recoilRotVel * recoilRotDamping) * dt;
-        recoilRot += recoilRotVel * dt;
-
+    void UpdateBob(float dt)
+    {
         float moveAmount = movement.moveAmount;
-        float bobSpeed = Mathf.Lerp(bobSpeedMin, bobSpeedMax, moveAmount);
+        float bobSpeed = Mathf.Lerp(bobSpeedMin, bobSpeedMax, moveAmount) * movement.speedScale;
         bobPosPhase += dt * bobPosFrequency * bobSpeed;
         bobRotPhase += dt * bobRotFrequency * bobSpeed;
         bobNoiseTime += dt * (0.4f + bobSpeed * 0.6f);
@@ -128,7 +151,7 @@ public class WeightedCamera : MonoBehaviour
 
         targetBobPos.x = (Mathf.Sin(bobPosPhase) * bobPosX + n1 * bobPosX * bobRandom) * walk;
         targetBobPos.y = (Mathf.Abs(Mathf.Cos(bobPosPhase * 2f)) * bobPosY + n2 * bobPosY * bobRandom * 0.5f) * walk;
-        targetBobPos.z = (Mathf.Sin(bobPosPhase * 2f) * bobPosZ) * walk;
+        targetBobPos.z = Mathf.Sin(bobPosPhase * 2f) * bobPosZ * walk;
 
         targetBobRot.x = (Mathf.Sin(bobRotPhase * 2f) * bobRotPitch + n2 * bobRotPitch * bobRandom) * walk;
         targetBobRot.z = (Mathf.Sin(bobRotPhase) * bobRotRoll + n1 * bobRotRoll * bobRandom) * walk;
@@ -137,7 +160,10 @@ public class WeightedCamera : MonoBehaviour
         float bobLerp = 1f - Mathf.Exp(-bobSmooth * dt);
         bobPos = Vector3.Lerp(bobPos, targetBobPos, bobLerp);
         bobRot = Vector3.Lerp(bobRot, targetBobRot, bobLerp);
+    }
 
+    void UpdateJump(float dt)
+    {
         if (movement.jumpedThisFrame)
         {
             jumpPosVel += jumpPosKick * 14f;
@@ -151,22 +177,28 @@ public class WeightedCamera : MonoBehaviour
             jumpRotVel += landPitchKick * 18f * landT;
         }
 
-        float jumpPosAcc = -jumpPos * jumpSpringStiffness - jumpPosVel * jumpSpringDamping;
-        jumpPosVel += jumpPosAcc * dt;
+        jumpPosVel += (-jumpPos * jumpSpringStiffness - jumpPosVel * jumpSpringDamping) * dt;
         jumpPos += jumpPosVel * dt;
-
-        float jumpRotAcc = -jumpRot * jumpSpringStiffness - jumpRotVel * jumpSpringDamping;
-        jumpRotVel += jumpRotAcc * dt;
+        jumpRotVel += (-jumpRot * jumpSpringStiffness - jumpRotVel * jumpSpringDamping) * dt;
         jumpRot += jumpRotVel * dt;
+    }
 
+    void UpdateAir()
+    {
         Vector3 localVel = playerBody.InverseTransformDirection(movement.horizontalVelocity);
         float vertical = movement.isGrounded ? 0f : movement.verticalVelocity;
-        Vector3 targetAirOffset = new Vector3(-localVel.x * airPos * 0.02f, Mathf.Clamp(-vertical, -8f, 8f) * airPos * 0.06f, -Mathf.Clamp(vertical, -10f, 10f) * airPos * 0.015f);
+        Vector3 targetAirOffset = new Vector3(
+            -localVel.x * airPos * 0.02f,
+            Mathf.Clamp(-vertical, -8f, 8f) * airPos * 0.06f,
+            -Mathf.Clamp(vertical, -10f, 10f) * airPos * 0.015f);
         airOffset = Vector3.SmoothDamp(airOffset, targetAirOffset, ref airOffsetVel, 1f / Mathf.Max(airSmooth, 0.01f));
 
-        float airPitchOffset = movement.isGrounded ? 0f : Mathf.Clamp(-movement.verticalVelocity * 0.08f, -airPitch, airPitch);
-        float airRollOffset = movement.isGrounded ? 0f : Mathf.Clamp(-localVel.x * airRoll * 0.05f, -airRoll, airRoll);
+        airPitchOffset = movement.isGrounded ? 0f : Mathf.Clamp(-movement.verticalVelocity * 0.08f, -airPitch, airPitch);
+        airRollOffset = movement.isGrounded ? 0f : Mathf.Clamp(-localVel.x * airRoll * 0.05f, -airRoll, airRoll);
+    }
 
+    void ApplyTransform()
+    {
         Vector3 finalPos = initialLocalPos + Vector3.ClampMagnitude(springPos, maxOffset) + bobPos + recoilPos + new Vector3(0f, jumpPos, 0f) + airOffset;
         transform.localPosition = finalPos;
 
